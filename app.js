@@ -553,43 +553,20 @@ function togglePw(id, btn) {
             init: async function() {
                 this.loading(true);
 
-                // PHASE 1: โหลดเฉพาะที่จำเป็น ยิงพร้อมกันทีเดียว
-                const [popRes, stRes, ctRes, pdRes, hotRes] = await Promise.all([
-                    _supabase.from('popups').select('*').order('order', { ascending: true }),
-                    _supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
-                    _supabase.from('categories').select('*'),
-                    _supabase.from('products').select('*').order('created_at', { ascending: false }),
-                    _supabase.from('hot_deals').select('*'),
-                ]);
-
-                if(stRes.data && stRes.data.data) this.db.settings = stRes.data.data;
-                if(ctRes.data) this.db.categories = ctRes.data;
-                if(pdRes.data) this.db.products = pdRes.data;
-                if(popRes.data) this.db.popups = popRes.data;
-                if(hotRes.data) {
-                    this.db.hot_deals = {
-                        categories: hotRes.data.filter(d => d.type === 'category').map(d => d.item_id),
-                        products: hotRes.data.filter(d => d.type === 'product').map(d => d.item_id)
-                    };
-                }
-
-                await this.loadUserSession();
-                this.renderHome();
-
-                this.loading(false);
-                localStorage.removeItem('adminLogin');
-
-                // ปิด loading screen — รอรูปแรกโหลด หรือ max 1.5s
+                // ฟังก์ชันปิด loading — เรียกได้หลายครั้ง แต่ทำงานแค่ครั้งแรก
+                let _loadingClosed = false;
                 const _hideLoading = () => {
+                    if (_loadingClosed) return;
+                    _loadingClosed = true;
                     const ls = document.getElementById('loading-screen');
-                    if (!ls || ls.classList.contains('hide')) return;
-                    ls.classList.add('hide');
+                    if (!ls) return;
+                    ls.style.transition = 'opacity 0.4s ease';
+                    ls.style.opacity = '0';
+                    ls.style.pointerEvents = 'none';
                     document.body.style.overflow = '';
-                    // force hide หลัง transition เสร็จ
                     setTimeout(() => {
                         ls.style.display = 'none';
                         ls.style.visibility = 'hidden';
-                        ls.style.pointerEvents = 'none';
                         if (this.db.popups && this.db.popups.length > 0) {
                             const firstPopup = this.db.popups[0];
                             const firstImgSrc = firstPopup.custom_img || (() => {
@@ -605,18 +582,51 @@ function togglePw(id, btn) {
                                 popupSystem.init(this.db.popups);
                             }
                         }
-                    }, 500);
+                    }, 450);
                 };
 
-                // พยายามรอรูปแรก แต่ถ้าไม่มีหรือโหลดเสร็จแล้วให้ปิดทันที
-                const _firstImg = document.querySelector('#cat-list-home img:not(.hot-badge)');
-                const _maxWait = setTimeout(_hideLoading, 1500); // ไม่เกิน 1.5 วินาทีต้องปิด
-                if (_firstImg && !_firstImg.complete) {
-                    _firstImg.addEventListener('load', () => { clearTimeout(_maxWait); _hideLoading(); }, { once: true });
-                    _firstImg.addEventListener('error', () => { clearTimeout(_maxWait); _hideLoading(); }, { once: true });
-                } else {
-                    clearTimeout(_maxWait);
-                    _hideLoading();
+                // Safety net — ไม่ว่าเกิดอะไรก็ต้องปิดภายใน 5 วินาที
+                const _safetyTimer = setTimeout(_hideLoading, 5000);
+
+                try {
+                    // PHASE 1: โหลดเฉพาะที่จำเป็น ยิงพร้อมกันทีเดียว
+                    const [popRes, stRes, ctRes, pdRes, hotRes] = await Promise.all([
+                        _supabase.from('popups').select('*').order('order', { ascending: true }),
+                        _supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+                        _supabase.from('categories').select('*'),
+                        _supabase.from('products').select('*').order('created_at', { ascending: false }),
+                        _supabase.from('hot_deals').select('*'),
+                    ]);
+
+                    if(stRes.data && stRes.data.data) this.db.settings = stRes.data.data;
+                    if(ctRes.data) this.db.categories = ctRes.data;
+                    if(pdRes.data) this.db.products = pdRes.data;
+                    if(popRes.data) this.db.popups = popRes.data;
+                    if(hotRes.data) {
+                        this.db.hot_deals = {
+                            categories: hotRes.data.filter(d => d.type === 'category').map(d => d.item_id),
+                            products: hotRes.data.filter(d => d.type === 'product').map(d => d.item_id)
+                        };
+                    }
+
+                    await this.loadUserSession();
+                    this.renderHome();
+                    this.loading(false);
+                    localStorage.removeItem('adminLogin');
+
+                } catch(err) {
+                    console.error('Init error:', err);
+                } finally {
+                    // ปิด loading เสมอ ไม่ว่า success หรือ error
+                    clearTimeout(_safetyTimer);
+                    const _firstImg = document.querySelector('#cat-list-home img:not(.hot-badge)');
+                    if (_firstImg && !_firstImg.complete) {
+                        const _imgTimer = setTimeout(_hideLoading, 1500);
+                        _firstImg.addEventListener('load', () => { clearTimeout(_imgTimer); _hideLoading(); }, { once: true });
+                        _firstImg.addEventListener('error', () => { clearTimeout(_imgTimer); _hideLoading(); }, { once: true });
+                    } else {
+                        _hideLoading();
+                    }
                 }
 
                 // PHASE 2: โหลดส่วนที่เหลือ background ไม่บล็อก UI
